@@ -22,8 +22,8 @@ function authenticate(domain, key, body, value) {
 }
 
 function normalizeObservation(input) {
-  fields(input,['v','grant','location','controller','plane','generation','phase','commandHash','seq','at','verdict'],'observation');
-  const phase = enumValue(input.phase,['install','remove'],'observation phase');
+  fields(input,['v','grant','location','controller','plane','generation','revision','phase','commandHash','seq','at','verdict'],'observation');
+  const phase = enumValue(input.phase,['install','narrow','remove'],'observation phase');
   return {
     v: integer(input.v,1,1,'version'),
     grant: identifier(input.grant,'grant'),
@@ -31,11 +31,12 @@ function normalizeObservation(input) {
     controller: identifier(input.controller,'controller'),
     plane: enumValue(input.plane,PLANES,'plane'),
     generation: integer(input.generation,1,Number.MAX_SAFE_INTEGER,'generation'),
+    revision: integer(input.revision,1,Number.MAX_SAFE_INTEGER,'revision'),
     phase,
     commandHash: hex(input.commandHash,'command hash'),
     seq: integer(input.seq,1,Number.MAX_SAFE_INTEGER,'sequence'),
     at: integer(input.at,0,Number.MAX_SAFE_INTEGER,'observation time'),
-    verdict: enumValue(input.verdict,phase==='install'?['verified','deviation']:['cleared','residual'],'observation verdict'),
+    verdict: enumValue(input.verdict,phase==='remove'?['cleared','residual']:['verified','deviation'],'observation verdict'),
   };
 }
 

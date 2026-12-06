@@ -47,17 +47,19 @@ export class ControllerJournal {
   observe(envelope, verdict, now) {
     const commandHash=checkJob(this.#issuer,envelope);
     const command=envelope.body;
-    fields(command,['v','controller','plane','phase','grant','generation','location','fingerprint',
+    fields(command,['v','controller','plane','phase','grant','generation','revision','location','fingerprint',
       'issuedAt','validUntil','policy','address'],'controller instruction');
     if (command.v!==1 || command.controller!==this.#actor.id || command.location!==this.#location ||
-        enumValue(command.plane,PLANES,'plane')!==this.#actor.plane) {
+        enumValue(command.plane,PLANES,'plane')!==this.#actor.plane ||
+        enumValue(command.phase,['install','narrow','remove'],'phase')!==command.phase) {
       refuse(403,'work_scope','instruction does not target this controller');
     }
     identifier(command.grant,'grant');
     ipv4(command.address);
     integer(command.generation,1,Number.MAX_SAFE_INTEGER,'generation');
+    integer(command.revision,1,Number.MAX_SAFE_INTEGER,'revision');
     integer(now,0,Number.MAX_SAFE_INTEGER,'observation time');
-    if (now<command.issuedAt || (command.phase==='install' && now>=command.validUntil)) {
+    if (now<command.issuedAt || (command.phase!=='remove' && now>=command.validUntil)) {
       refuse(409,'work_expired','instruction is outside its usable period');
     }
     this.#db.exec('BEGIN IMMEDIATE');
@@ -65,15 +67,16 @@ export class ControllerJournal {
       const before=this.#db.prepare('SELECT * FROM slots WHERE address=?').get(command.address);
       if (before && (before.generation>command.generation ||
           (before.generation===command.generation && (before.grant_id!==command.grant ||
-            (before.phase==='remove' && command.phase==='install') ||
-            (before.phase===command.phase && before.command_hash!==commandHash))))) {
+            (before.phase==='remove' && command.phase!=='remove') ||
+            (before.phase!=='remove' && before.phase===command.phase && before.command_hash!==commandHash) ||
+            (before.revision>command.revision)))) ) {
         refuse(409,'work_superseded','instruction crosses the durable address fence');
       }
       const prior=before?.generation===command.generation?before:null;
       if (prior && now<prior.at) refuse(409,'clock_regressed','controller observation clock has moved backwards');
       const body={
-        v:1,grant:command.grant,generation:command.generation,controller:command.controller,plane:command.plane,
-        location:command.location,phase:command.phase,commandHash,seq:(prior?.seq??0)+1,at:now,verdict,
+        v:1,grant:command.grant,generation:command.generation,revision:command.revision,controller:command.controller,
+        plane:command.plane,location:command.location,phase:command.phase,commandHash,seq:(prior?.seq??0)+1,at:now,verdict,
       };
       const packet=signObservation(this.#privateKey,body);
       this.#db.prepare(`

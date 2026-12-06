@@ -1,6 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
 import { integer, refuse, RequestProblem } from '../service/contracts.js';
-import { schema } from './schema.js';
+import { schema, upgrade } from './schema.js';
 
 export class DeskStore {
   #db;
@@ -17,8 +17,14 @@ export class DeskStore {
           if (other) throw new Error('database does not belong to this application');
           this.#db.exec(schema);
           this.#stmt('INSERT INTO controller_state VALUES(1,?,0)').run(fingerprint);
-          this.#db.exec('PRAGMA user_version=1');
-        } else if (version !== 1 || this.#stmt('SELECT registry FROM controller_state WHERE singleton=1').get()?.registry !== fingerprint) {
+          this.#db.exec('PRAGMA user_version=2');
+        } else if (version === 1) {
+          if (this.#stmt('SELECT registry FROM controller_state WHERE singleton=1').get()?.registry !== fingerprint) {
+            throw new Error('ledger version or trusted registry differs from the existing database');
+          }
+          this.#db.exec(upgrade);
+          this.#db.exec('PRAGMA user_version=2');
+        } else if (version !== 2 || this.#stmt('SELECT registry FROM controller_state WHERE singleton=1').get()?.registry !== fingerprint) {
           throw new Error('ledger version or trusted registry differs from the existing database');
         }
       });
@@ -103,7 +109,7 @@ export class DeskStore {
 
   slotOccupants(location) {
     return this.#stmt(`
-      SELECT id,slot,generation,state,policy,expires_at,retirement FROM grants
+      SELECT id,slot,generation,revision,state,policy,denied,expires_at,retirement FROM grants
       WHERE location=? AND state IN ('installing','retiring') ORDER BY slot
     `).all(location);
   }
@@ -126,9 +132,29 @@ export class DeskStore {
 
   install(id, slot, generation, policy, fingerprint, begins, until) {
     this.#stmt(`
-      UPDATE grants SET state='installing',slot=?,generation=?,policy=?,fingerprint=?,approved_at=?,expires_at=?
+      UPDATE grants SET state='installing',slot=?,generation=?,revision=1,policy=?,fingerprint=?,approved_at=?,expires_at=?
       WHERE id=? AND state='requested'
     `).run(slot, generation, JSON.stringify(policy), fingerprint, begins, until, id);
+  }
+
+  narrow(id, revision, policy, fingerprint, denied, at) {
+    this.#stmt(`
+      UPDATE grants SET revision=?,policy=?,fingerprint=?,denied=?,narrowed_at=?
+      WHERE id=? AND state='installing' AND revision=?
+    `).run(revision, JSON.stringify(policy), fingerprint, JSON.stringify(denied), at, id, revision-1);
+  }
+
+  saveNarrowing(id, revision, at, actor, denied, retained, previous, fingerprint) {
+    this.#stmt('INSERT INTO narrowings VALUES(?,?,?,?,?,?,?,?)')
+      .run(id, revision, at, actor, JSON.stringify(denied), JSON.stringify(retained), previous, fingerprint);
+  }
+
+  narrowings(id) {
+    return this.#stmt('SELECT * FROM narrowings WHERE grant_id=? ORDER BY revision').all(id);
+  }
+
+  currentNarrowing(id) {
+    return this.#stmt('SELECT * FROM narrowings WHERE grant_id=? ORDER BY revision DESC LIMIT 1').get(id) ?? null;
   }
 
   retire(id, reason, now) {
@@ -158,8 +184,8 @@ export class DeskStore {
       .run(id, actor, requestId, operation, JSON.stringify(payload), JSON.stringify(result));
   }
 
-  saveWork(id, plane, phase, envelope) {
-    this.#stmt('INSERT INTO work VALUES(?,?,?,?)').run(id, plane, phase, JSON.stringify(envelope));
+  saveWork(id, plane, phase, revision, envelope) {
+    this.#stmt('INSERT INTO work VALUES(?,?,?,?,?)').run(id, plane, phase, revision, JSON.stringify(envelope));
   }
 
   work(id, plane, phase) {
@@ -185,9 +211,9 @@ export class DeskStore {
   }
 
   saveObservation(record, fingerprint, envelope, now) {
-    const { grant, plane, seq, phase, verdict, at } = record;
-    this.#stmt('INSERT INTO observations VALUES(?,?,?,?,?,?,?,?,?)')
-      .run(grant, plane, seq, phase, verdict, at, now, fingerprint, JSON.stringify(envelope));
+    const { grant, plane, seq, phase, revision, verdict, at } = record;
+    this.#stmt('INSERT INTO observations VALUES(?,?,?,?,?,?,?,?,?,?)')
+      .run(grant, plane, seq, phase, revision, verdict, at, now, fingerprint, JSON.stringify(envelope));
   }
 
   audit(row, actor, event, details, at) {

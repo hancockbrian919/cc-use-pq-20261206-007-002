@@ -4,7 +4,10 @@ import { refuse } from '../service/contracts.js';
 function planeProgress(ledger, row, plane, now) {
   const latest=ledger.latest(row.id,plane);
   if (row.state==='installing') {
-    if (!latest || latest.phase!=='install') return { plane, next:'verify_installation' };
+    const phase=row.revision===1?'install':'narrow';
+    if (!latest || latest.phase!==phase || latest.revision!==row.revision) {
+      return { plane, next:row.revision===1?'verify_installation':'verify_narrowing', ...(latest && { sequence:latest.seq }) };
+    }
     if (latest.observed_at>now && latest.verdict==='verified') {
       return { plane, next:'wait_for_observed_time', sequence:latest.seq };
     }
@@ -37,8 +40,9 @@ export function poolReport(ledger, location, now) {
 export function packetTrail(ledger, row, plane) {
   if (!row.slot) refuse(404,'allocation_missing','request has not received an address');
   return {
-    grant:row.id, plane, generation:row.generation,
-    install:ledger.work(row.id,plane,'install'), remove:ledger.work(row.id,plane,'remove'),
+    grant:row.id, plane, generation:row.generation, revision:row.revision,
+    install:ledger.work(row.id,plane,'install'), narrow:ledger.work(row.id,plane,'narrow'),
+    remove:ledger.work(row.id,plane,'remove'),
   };
 }
 
@@ -71,9 +75,9 @@ export function grantWork(ledger, location, plane, grant) {
   if (!row || row.location!==location.id || !row.slot) {
     refuse(404,'work_unavailable','grant has no work for this controller');
   }
-  const phase=row.state==='installing'?'install':row.state==='retiring'?'remove':null;
+  const phase=row.state==='installing'?(row.revision===1?'install':'narrow'):row.state==='retiring'?'remove':null;
   if (!phase) refuse(409,'work_closed','the allocation is no longer under a controller operation');
   const packet=ledger.work(row.id,plane,phase);
   if (!packet) throw new Error('allocated grant does not have required controller work');
-  return { location:location.id, plane, phase, command:packet };
+  return { location:location.id, plane, phase, revision:row.revision, command:packet };
 }

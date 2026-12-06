@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { canonical, fields, identifier, integer, refuse, sortedIds } from '../service/contracts.js';
-import { chooseSlot, leasePolicy, resolvePurpose } from '../perimeter/policy.js';
+import { chooseSlot, leasePolicy, narrowPolicy, resolvePurpose } from '../perimeter/policy.js';
 import { signedJob } from '../attest/wire.js';
 
 export function openGrant(store, registry, location, actor, payload, now) {
@@ -29,7 +29,7 @@ export function openGrant(store, registry, location, actor, payload, now) {
   return { repeated:false, grant:id };
 }
 
-function queue(ledger, key, location, row, phase, now) {
+function queue(ledger, key, location, row, phase, now, revision = row.revision) {
   const policy = JSON.parse(row.policy);
   for (const device of location.controllers.values()) {
     const command = {
@@ -39,14 +39,15 @@ function queue(ledger, key, location, row, phase, now) {
       phase,
       grant:row.id,
       generation:row.generation,
+      revision,
       location:location.id,
       fingerprint:row.fingerprint,
       issuedAt:now,
-      validUntil:phase==='install'?row.expires_at:null,
-      policy:phase==='install'?policy:null,
+      validUntil:phase==='remove'?null:row.expires_at,
+      policy:phase==='remove'?null:policy,
       address:policy.address,
     };
-    ledger.saveWork(row.id,device.plane,phase,signedJob(key,command));
+    ledger.saveWork(row.id,device.plane,phase,revision,signedJob(key,command));
   }
 }
 
@@ -54,6 +55,34 @@ export function beginRetirement(ledger, key, location, row, reason, actor, now) 
   ledger.retire(row.id,reason,now);
   queue(ledger,key,location,row,'remove',now);
   ledger.audit(row,actor,'retirement_started',{ reason, generation:row.generation },now);
+}
+
+export function narrow(ledger, key, registry, location, row, actor, payload, now) {
+  fields(payload,['requestId','services'],'grant narrowing');
+  const requestId = identifier(payload.requestId,'narrowing request ID');
+  const denied = sortedIds(payload.services,64,'withdrawn services');
+  const prior = ledger.action(row.id,actor.id,requestId);
+  if (prior) {
+    if (prior.operation !== 'narrow') refuse(409,'action_collision','action ID is already bound');
+    return { repeated:true, ...JSON.parse(prior.result) };
+  }
+  if (row.state!=='installing') refuse(409,'narrowing_closed','only an installed admission can be narrowed');
+  if (now>=row.expires_at) refuse(409,'narrowing_expired','authorization has already ended');
+  const policy = JSON.parse(row.policy);
+  const result = narrowPolicy(registry,location,row,policy,denied,row.revision+1);
+  const revision = row.revision+1;
+  ledger.narrow(row.id,revision,result.policy,result.fingerprint,denied,now);
+  ledger.saveNarrowing(row.id,revision,now,actor.id,denied,result.retained,row.fingerprint,result.fingerprint);
+  queue(ledger,key,location,ledger.get(row.id),'narrow',now,revision);
+  ledger.audit(row,actor.id,'narrowed',{
+    revision, denied, retained:result.retained, previous:row.fingerprint, fingerprint:result.fingerprint,
+  },now);
+  const reply = {
+    grant:row.id, state:'installing', revision, narrowedAt:now,
+    denied, retained:result.retained, fingerprint:result.fingerprint,
+  };
+  ledger.saveAction(row.id,actor.id,requestId,'narrow',payload,reply);
+  return { repeated:false, ...reply };
 }
 
 export function drainExpired(ledger, key, location, now) {

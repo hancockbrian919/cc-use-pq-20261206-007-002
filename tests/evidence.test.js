@@ -62,7 +62,7 @@ test('higher sequences, time bounds and phase changes cannot be bypassed by old 
   const clean=ctx.signed(remove,{ seq:4, verdict:'cleared' });
   assert.equal(ctx.submit(clean).sequence,4);
   assert.deepEqual(ctx.desk.commands(ctx.auth('reviewer'),tasting,grant,'edge'),{
-    grant,plane:'edge',generation:1,install:job,remove,
+    grant,plane:'edge',generation:1,revision:1,install:job,narrow:null,remove,
   });
   const history=ctx.desk.evidence(ctx.auth('reviewer'),tasting,grant,'edge',0,1);
   assert.deepEqual(history.records[0].signed,valid);

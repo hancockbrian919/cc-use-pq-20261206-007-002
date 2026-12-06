@@ -59,6 +59,9 @@ export function setup(t) {
     action(grant, action='approve', requestId=action+'-1',location=tasting) {
       return desk.act(fixture.auth(action==='release'?'presenter':'lead'),location,grant,action,{ requestId });
     },
+    narrow(grant, services, requestId='narrow-1', actor='lead', location=tasting) {
+      return desk.narrow(fixture.auth(actor),location,grant,{ requestId,services });
+    },
     state(grant,location=tasting) {
       return desk.inspect(fixture.auth('reviewer'),location,grant);
     },
@@ -66,9 +69,9 @@ export function setup(t) {
       return desk.jobs(fixture.auth(location+'-'+plane),location).jobs;
     },
     signed(command, { seq=1, at=now, verdict='verified', ...patch }={}) {
-      const { controller,location,plane,phase,grant,generation }=command.body;
+      const { controller,location,plane,phase,grant,generation,revision }=command.body;
       return signObservation(fixture.key(controller).privateKey,{
-        v:1, controller,location,plane,phase,grant,generation,commandHash:commandHash(command.body),
+        v:1, controller,location,plane,phase,grant,generation,revision,commandHash:commandHash(command.body),
         seq,at,verdict,...patch,
       });
     },

@@ -1,5 +1,5 @@
 import { createPublicKey } from 'node:crypto';
-import { applyAction, drainExpired, openGrant } from '../admission/lifecycle.js';
+import { applyAction, drainExpired, narrow, openGrant } from '../admission/lifecycle.js';
 import { acceptObservation } from '../attest/intake.js';
 import { DeskStore } from '../ledger/store.js';
 import { authenticate, locationOf, readRegistry, requireRole } from '../perimeter/registry.js';
@@ -54,6 +54,10 @@ export function createDesk({ config, database, issuer, clock = Date.now }) {
       enumValue(kind,['approve','decline','revoke','release'],'action');
       const [actor,location] = scoped(token,loc,kind==='release'?['participant']:['approver']);
       return operate(location,(now) => applyAction(ledger,issuer,registry,location,grant(loc,id,actor),actor,kind,input,now));
+    },
+    narrow(token, loc, id, input) {
+      const [actor,location] = scoped(token,loc,['approver']);
+      return operate(location,(now) => narrow(ledger,issuer,registry,location,grant(loc,id,actor),actor,input,now));
     },
     jobs(token, loc, cursor=0, limit=25) {
       const [actor,location] = scoped(token,loc);

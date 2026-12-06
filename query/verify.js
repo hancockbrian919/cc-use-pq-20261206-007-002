@@ -7,10 +7,10 @@ import { readEndpoint } from './decisions.js';
 
 function inspectPolicy(registry, location, command, result) {
   const policy = command.policy;
-  fields(policy,['grant','location','subject','terminal','generation','address','network','purpose','services','defaultDecision'],'policy');
-  if (command.fingerprint!==hash(canonical(policy)) || policy.grant!==result.grant ||
+  fields(policy,['v','grant','location','subject','terminal','generation','revision','address','network','purpose','services','defaultDecision'],'policy');
+  if (policy.v!==1 || command.fingerprint!==hash(canonical(policy)) || policy.grant!==result.grant ||
       policy.location!==location.id || policy.terminal!==result.terminal || policy.generation!==result.generation ||
-      policy.network!==location.subnet.cidr || !includes(location.subnet,policy.address) ||
+      policy.revision!==result.revision || policy.network!==location.subnet.cidr || !includes(location.subnet,policy.address) ||
       policy.address!==result.source || command.address!==result.source || policy.defaultDecision!=='deny') {
     invalid('signed policy does not match the recorded admission');
   }
@@ -30,7 +30,7 @@ export function verifyArchive(config, archive) {
   fields(body,['version','result','proofs'],'certified decision');
   integer(body.version,1,1,'certificate version');
   const result = body.result;
-  fields(result,['grant','location','terminal','generation','source','target','assessedAt','expiresAt','decision','reason','evidence'],
+  fields(result,['grant','location','terminal','generation','revision','source','target','assessedAt','expiresAt','decision','reason','withdrawn','evidence'],
     'certified result');
   readEndpoint(result.target);
   if (result.decision!=='allow' || result.reason!=='authorized_service' || result.expiresAt<=result.assessedAt) {
@@ -38,6 +38,7 @@ export function verifyArchive(config, archive) {
   }
   const location = locationOf(registry,result.location);
   const proofs = list(body.proofs,2,2,'certified evidence');
+  integer(result.revision,1,Number.MAX_SAFE_INTEGER,'policy revision');
   let common;
   for (const [i, plane] of PLANES.entries()) {
     const proof = proofs[i];
@@ -47,7 +48,8 @@ export function verifyArchive(config, archive) {
     const command = proof.command.body;
     if (command.v!==1 || command.plane!==plane || command.controller!==controller.id ||
         command.grant!==result.grant || command.location!==location.id || command.generation!==result.generation ||
-        command.phase!=='install' || command.issuedAt>result.assessedAt || command.validUntil!==result.expiresAt) {
+        command.revision!==result.revision || !['install','narrow'].includes(command.phase) ||
+        command.issuedAt>result.assessedAt || command.validUntil!==result.expiresAt) {
       invalid('command scope does not correspond to the admitted target');
     }
     inspectPolicy(registry,location,command,result);
@@ -55,12 +57,13 @@ export function verifyArchive(config, archive) {
     common = command.fingerprint;
     const receipt = decodeObservation(controller.key,proof.receipt);
     const expected = result.evidence?.[i];
-    if (receipt.body.controller!==controller.id || receipt.body.plane!==plane ||
+    if (receipt.body.phase!==command.phase || receipt.body.controller!==controller.id || receipt.body.plane!==plane ||
         receipt.body.grant!==result.grant || receipt.body.location!==location.id ||
-        receipt.body.generation!==result.generation || receipt.body.phase!=='install' ||
+        receipt.body.generation!==result.generation || receipt.body.revision!==result.revision ||
         receipt.body.commandHash!==digest || receipt.body.verdict!=='verified' ||
         receipt.body.at<command.issuedAt || receipt.body.at>result.assessedAt ||
-        !expected || expected.plane!==plane || expected.phase!=='install' || expected.verdict!=='verified' ||
+        !expected || expected.plane!==plane || expected.revision!==result.revision ||
+        expected.phase!==command.phase || expected.verdict!=='verified' ||
         expected.digest!==receipt.digest || expected.sequence!==receipt.body.seq ||
         expected.observedAt!==receipt.body.at || expected.receivedAt>result.assessedAt) {
       invalid('independent receipt is not proof of this admission');

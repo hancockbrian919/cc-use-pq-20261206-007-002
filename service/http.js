@@ -20,6 +20,7 @@ const routes = [
   route('GET',grant,(desk,auth,[location,id]) => read(desk.inspect(auth,location,id))),
   route('POST',grant+'/(approve|decline|revoke|release)',(desk,auth,[location,id,kind],input) =>
     once(desk.act(auth,location,id,kind,input))),
+  route('POST',grant+'/narrow',(desk,auth,[location,id],input) => once(desk.narrow(auth,location,id,input))),
   route('POST',grant+'/decision',(desk,auth,[location,id],input) => read(desk.decision(auth,location,id,input))),
   route('POST',grant+'/proof',(desk,auth,[location,id],input) => read(desk.proof(auth,location,id,input))),
   route('GET',grant+'/clearance',(desk,auth,[location,id]) => read(desk.clearance(auth,location,id))),
